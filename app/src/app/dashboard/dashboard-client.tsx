@@ -10,7 +10,9 @@ import { Search, Filter, AlertTriangle, CheckCircle, Clock, Globe, Languages } f
 import { Complaint } from '@/lib/db';
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+
 import { AdminChatbot } from '@/components/admin-chatbot';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 interface DashboardClientProps {
     initialComplaints: Complaint[];
@@ -33,7 +35,7 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
     const resolvedCount = complaints.filter(c => c.status === 'Resolved').length;
 
     return (
-        <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-8">
+        <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 overflow-x-hidden max-w-[100vw]">
 
             {/* Header */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
@@ -79,7 +81,7 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
 
                 {/* Feed Column */}
-                <div className="lg:col-span-2 space-y-6">
+                <div className="lg:col-span-2 space-y-6 min-w-0">
 
                     {/* Toolbar */}
                     <div className="flex flex-col sm:flex-row gap-4 justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800 backdrop-blur-sm">
@@ -190,7 +192,7 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
 function ComplaintCard({ complaint }: { complaint: Complaint }) {
     return (
         <Card className="bg-slate-900/40 border-slate-800 hover:bg-slate-900/60 transition-colors group">
-            <CardContent className="p-5">
+            <CardContent className="p-5 min-w-0">
                 <div className="flex justify-between items-start mb-3">
                     <div className="flex gap-2 items-center">
                         <Badge variant="outline" className="border-slate-700 bg-slate-800 text-slate-300">
@@ -206,7 +208,7 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
                     </Badge>
                 </div>
 
-                <h4 className="font-medium text-slate-200 mb-2 truncate pr-4">{complaint.aiAnalysis?.summary || complaint.description.substring(0, 60)}</h4>
+                <h4 className="font-medium text-slate-200 mb-2 line-clamp-1 pr-4">{complaint.aiAnalysis?.summary || complaint.description.substring(0, 60)}</h4>
 
                 {/* Visual Evidence Badge */}
                 {complaint.aiAnalysis?.image_verified !== undefined && (
@@ -238,12 +240,86 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
 
                 <div className="flex justify-between items-center text-xs text-slate-500 border-t border-slate-800/50 pt-3 mt-auto">
                     <span>{complaint.location || "No Location"}</span>
-                    <span className="text-cyan-600 group-hover:text-cyan-400 transition-colors cursor-pointer">View Details &rarr;</span>
+                    <ViewDetailsDialog complaint={complaint} />
                 </div>
             </CardContent>
         </Card>
     )
 }
+
+function ViewDetailsDialog({ complaint }: { complaint: Complaint }) {
+    return (
+        <Dialog>
+            <DialogTrigger asChild>
+                <span className="text-cyan-600 group-hover:text-cyan-400 transition-colors cursor-pointer font-medium">View Details &rarr;</span>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[425px] bg-slate-900 border-slate-800 text-slate-100 max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle className="text-xl font-bold text-cyan-400">Grievance Details</DialogTitle>
+                    <DialogDescription className="text-slate-400">
+                        Complaint ID: {complaint.id}
+                    </DialogDescription>
+                </DialogHeader>
+
+                <div className="grid gap-4 py-4">
+                    {/* Urgency Badge */}
+                    <div className="flex justify-between items-center">
+                        <Badge variant="outline" className="border-slate-700 bg-slate-800 text-slate-300">
+                            {complaint.category}
+                        </Badge>
+                        <Badge className={`${complaint.urgency === 'Critical' ? 'bg-red-500/20 text-red-400' :
+                            complaint.urgency === 'High' ? 'bg-orange-500/20 text-orange-400' :
+                                'bg-slate-800 text-slate-400'
+                            }`}>
+                            {complaint.urgency}
+                        </Badge>
+                    </div>
+
+                    <div className="space-y-1">
+                        <h4 className="text-sm font-medium text-slate-300">Description</h4>
+                        <p className="text-sm text-slate-400 bg-slate-950/50 p-3 rounded-md border border-slate-800/50">
+                            {complaint.description}
+                        </p>
+                        {complaint.aiAnalysis?.detected_language && complaint.aiAnalysis.detected_language !== 'English' && (
+                            <div className="mt-2 text-xs text-blue-400 flex gap-1 items-center">
+                                <Globe className="w-3 h-3" /> Original language: {complaint.aiAnalysis.detected_language}
+                            </div>
+                        )}
+                    </div>
+
+                    {complaint.aiAnalysis && (
+                        <div className="space-y-2 bg-slate-800/30 p-3 rounded-lg border border-slate-800">
+                            <h4 className="text-sm font-semibold flex items-center gap-2 text-purple-400">
+                                <Sparkles className="w-4 h-4" /> AI Analysis
+                            </h4>
+                            <p className="text-xs text-slate-300"><span className="font-medium text-slate-500">Summary:</span> {complaint.aiAnalysis.summary}</p>
+                            <p className="text-xs text-slate-300"><span className="font-medium text-slate-500">Department:</span> {complaint.aiAnalysis.suggested_department}</p>
+                            {complaint.aiAnalysis.image_verified !== undefined && (
+                                <div className="mt-2 flex gap-2">
+                                    {complaint.aiAnalysis.image_verified ? (
+                                        <Badge variant="outline" className="text-[10px] border-green-500/30 text-green-400 bg-green-950/20">
+                                            <CheckCircle className="w-3 h-3 mr-1" /> Verified Image
+                                        </Badge>
+                                    ) : (
+                                        <Badge variant="outline" className="text-[10px] border-amber-500/30 text-amber-400 bg-amber-950/20">
+                                            <AlertTriangle className="w-3 h-3 mr-1" /> Unverified Image
+                                        </Badge>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    <div className="flex justify-between text-xs text-slate-500 border-t border-slate-800 pt-2">
+                        <span>Submitted on {new Date(complaint.createdAt).toLocaleDateString()}</span>
+                        <span>{complaint.location || "No Location"}</span>
+                    </div>
+                </div>
+            </DialogContent>
+        </Dialog>
+    )
+}
+import { Sparkles } from "lucide-react";
 
 function StatsCard({ title, value, change, icon, alert }: any) {
     return (

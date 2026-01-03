@@ -60,5 +60,24 @@
       "suggested_department": "Department of Public Works",
       "sentiment_score": 0.1
     }
+  },
+  {
+    "id": "1767464462045",
+    "description": "potholes at rajendra nagar, 2 accident 1 death in single day",
+    "location": "Indore",
+    "category": "Infrastructure",
+    "urgency": "Critical",
+    "status": "Pending",
+    "createdAt": "2026-01-03T18:21:02.045Z",
+    "aiAnalysis": {
+      "category": "Infrastructure",
+      "urgency": "Critical",
+      "summary": "The complaint reports severe potholes on a road at Rajendra Nagar, as visually confirmed by the image showing numerous water-filled depressions, which have allegedly led to 2 accidents and 1 death in a single day.",
+      "suggested_department": "Public Works Department",
+      "sentiment_score": 0.05,
+      "image_verified": true,
+      "detected_language": "English",
+      "translated_description": "potholes at rajendra nagar, 2 accident 1 death in single day"
+    }
   }
 ]
