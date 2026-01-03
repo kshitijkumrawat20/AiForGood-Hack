@@ -11,24 +11,97 @@ import { analyzeComplaintAction, submitComplaintAction } from "../actions";
 import { Loader2, Mic, Send, Sparkles, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from 'next/navigation';
+import { useDropzone } from 'react-dropzone';
+import { Camera, Image as ImageIcon, X } from 'lucide-react';
+import Image from 'next/image';
 
 export default function SubmitPage() {
     const [description, setDescription] = useState('');
     const [location, setLocation] = useState('');
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isListening, setIsListening] = useState(false);
+
     const [analysis, setAnalysis] = useState<any>(null);
+    const [image, setImage] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(null);
     const router = useRouter();
 
+    const onDrop = (acceptedFiles: File[]) => {
+        const file = acceptedFiles[0];
+        if (file) {
+            setImage(file);
+            setImagePreview(URL.createObjectURL(file));
+        }
+    };
+
+    const { getRootProps, getInputProps, isDragActive } = useDropzone({
+        onDrop,
+        accept: { 'image/*': [] },
+        maxFiles: 1
+    });
+
+    const removeImage = () => {
+        setImage(null);
+        setImagePreview(null);
+    };
+
+    const startListening = () => {
+        if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+            // @ts-ignore
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-US';
+            recognition.interimResults = false;
+            recognition.maxAlternatives = 1;
+
+            setIsListening(true);
+
+            recognition.onresult = (event: any) => {
+                const transcript = event.results[0][0].transcript;
+                setDescription((prev) => prev ? prev + " " + transcript : transcript);
+                setIsListening(false);
+                toast.success("Voice accepted");
+            };
+
+            recognition.onerror = (event: any) => {
+                console.error("Speech recognition error", event.error);
+                setIsListening(false);
+                toast.error("Voice input failed");
+            };
+
+            recognition.onend = () => {
+                setIsListening(false);
+            };
+
+            recognition.start();
+        } else {
+            toast.error("Voice input not supported in this browser.");
+        }
+    };
+
     async function handleAnalyze() {
-        if (!description.trim()) {
-            toast.error("Please enter a description first.");
+        if (!description.trim() && !image) {
+            toast.error("Please enter a description or upload an image.");
             return;
         }
 
         setIsAnalyzing(true);
         try {
-            const result = await analyzeComplaintAction(description);
+            let imageBase64 = null;
+            if (image) {
+                const reader = new FileReader();
+                reader.readAsDataURL(image);
+                await new Promise((resolve) => {
+                    reader.onload = () => {
+                        imageBase64 = reader.result as string;
+                        resolve(null);
+                    };
+                });
+            }
+
+            // We need to update action to accept image
+            const result = await analyzeComplaintAction(description, imageBase64);
             setAnalysis(result);
             toast.success("AI Analysis Complete");
         } catch (error) {
@@ -90,9 +163,9 @@ export default function SubmitPage() {
                                     <Button
                                         size="icon"
                                         variant="ghost"
-                                        className="absolute bottom-2 right-2 hover:bg-slate-800 text-slate-400"
-                                        title="Voice Input (Mock)"
-                                        onClick={() => toast.info("Voice input coming soon!")}
+                                        className={`absolute bottom-2 right-2 hover:bg-slate-800 ${isListening ? 'text-red-500 animate-pulse' : 'text-slate-400'}`}
+                                        title="Voice Input"
+                                        onClick={startListening}
                                     >
                                         <Mic className="w-5 h-5" />
                                     </Button>
@@ -109,10 +182,31 @@ export default function SubmitPage() {
                                 />
                             </div>
 
+                            <div className="space-y-2">
+                                <Label className="text-slate-300">Evidence (Optional)</Label>
+                                {imagePreview ? (
+                                    <div className="relative w-full h-48 rounded-lg overflow-hidden border border-slate-700 group">
+                                        <Image src={imagePreview} alt="Evidence" fill className="object-cover" />
+                                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                            <Button variant="destructive" size="sm" onClick={removeImage}>
+                                                <X className="w-4 h-4 mr-2" /> Remove Image
+                                            </Button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div {...getRootProps()} className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors ${isDragActive ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 hover:border-slate-700 bg-slate-950/30'}`}>
+                                        <input {...getInputProps()} />
+                                        <ImageIcon className="w-8 h-8 mx-auto text-slate-500 mb-2" />
+                                        <p className="text-sm text-slate-400">Drag & drop an image here, or click to select</p>
+                                        <p className="text-xs text-slate-600 mt-1">Supports JPG, PNG (Max 5MB)</p>
+                                    </div>
+                                )}
+                            </div>
+
                             <div className="pt-2 flex justify-end">
                                 <Button
                                     onClick={handleAnalyze}
-                                    disabled={isAnalyzing || !description}
+                                    disabled={isAnalyzing || (!description && !image)}
                                     className="bg-purple-600 hover:bg-purple-500 text-white"
                                 >
                                     {isAnalyzing ? (
@@ -143,9 +237,9 @@ export default function SubmitPage() {
                                 <div>
                                     <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold mb-1">Urgency</p>
                                     <Badge className={`px-3 py-1 text-sm ${analysis.urgency === 'Critical' ? 'bg-red-500 hover:bg-red-600' :
-                                            analysis.urgency === 'High' ? 'bg-orange-500 hover:bg-orange-600' :
-                                                analysis.urgency === 'Medium' ? 'bg-yellow-500 hover:bg-yellow-600' :
-                                                    'bg-green-500 hover:bg-green-600'
+                                        analysis.urgency === 'High' ? 'bg-orange-500 hover:bg-orange-600' :
+                                            analysis.urgency === 'Medium' ? 'bg-yellow-500 hover:bg-yellow-600' :
+                                                'bg-green-500 hover:bg-green-600'
                                         }`}>
                                         {analysis.urgency}
                                     </Badge>

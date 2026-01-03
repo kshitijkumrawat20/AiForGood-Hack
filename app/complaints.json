@@ -14,5 +14,51 @@
       "sentiment_score": 0.5,
       "suggested_department": "General Administration"
     }
+  },
+  {
+    "id": "1767459546563",
+    "description": "Large pothole on on 5th avenue ",
+    "location": "banglore ",
+    "category": "Uncategorized",
+    "urgency": "Medium",
+    "status": "Pending",
+    "createdAt": "2026-01-03T16:59:06.564Z",
+    "aiAnalysis": {
+      "category": "Uncategorized",
+      "urgency": "Medium",
+      "summary": "Analysis failed",
+      "suggested_department": "Support"
+    }
+  },
+  {
+    "id": "1767459789174",
+    "description": "LArge potholes on the 5th avenue causing deadly accident, 2 deaths in a single day ",
+    "location": "Banglore",
+    "category": "Infrastructure",
+    "urgency": "Critical",
+    "status": "Pending",
+    "createdAt": "2026-01-03T17:03:09.174Z",
+    "aiAnalysis": {
+      "category": "Infrastructure",
+      "urgency": "Critical",
+      "summary": "AI unavailable: LArge potholes on the 5th avenue causing...",
+      "suggested_department": "Support"
+    }
+  },
+  {
+    "id": "1767460737897",
+    "description": "large potholes on 5th avenue ",
+    "location": "banglore",
+    "category": "Infrastructure",
+    "urgency": "High",
+    "status": "Pending",
+    "createdAt": "2026-01-03T17:18:57.898Z",
+    "aiAnalysis": {
+      "category": "Infrastructure",
+      "urgency": "High",
+      "summary": "Large potholes are present on 5th Avenue, posing a significant driving hazard.",
+      "suggested_department": "Department of Public Works",
+      "sentiment_score": 0.1
+    }
   }
 ]

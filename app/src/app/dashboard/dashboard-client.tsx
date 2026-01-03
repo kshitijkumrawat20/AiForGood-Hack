@@ -6,9 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Filter, AlertTriangle, CheckCircle, Clock } from "lucide-react";
+import { Search, Filter, AlertTriangle, CheckCircle, Clock, Globe, Languages } from "lucide-react";
 import { Complaint } from '@/lib/db';
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { AdminChatbot } from '@/components/admin-chatbot';
 
 interface DashboardClientProps {
     initialComplaints: Complaint[];
@@ -148,17 +150,40 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
                             <CardTitle className="text-lg">Priority Distribution</CardTitle>
                         </CardHeader>
                         <CardContent>
-                            <div className="space-y-4">
-                                <DistributionBar label="Critical" count={criticalCount} total={complaints.length} color="bg-red-500" />
-                                <DistributionBar label="High" count={complaints.filter(c => c.urgency === 'High').length} total={complaints.length} color="bg-orange-500" />
-                                <DistributionBar label="Medium" count={complaints.filter(c => c.urgency === 'Medium').length} total={complaints.length} color="bg-yellow-500" />
-                                <DistributionBar label="Low" count={complaints.filter(c => c.urgency === 'Low').length} total={complaints.length} color="bg-green-500" />
+                            <div className="h-[250px] w-full min-h-[200px]">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart data={[
+                                        { name: 'Critical', value: criticalCount, color: '#ef4444' },
+                                        { name: 'High', value: complaints.filter(c => c.urgency === 'High').length, color: '#f97316' },
+                                        { name: 'Medium', value: complaints.filter(c => c.urgency === 'Medium').length, color: '#eab308' },
+                                        { name: 'Low', value: complaints.filter(c => c.urgency === 'Low').length, color: '#22c55e' },
+                                    ]}>
+                                        <XAxis dataKey="name" stroke="#64748b" fontSize={12} tickLine={false} axisLine={false} />
+                                        <Tooltip
+                                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', color: '#f8fafc' }}
+                                            cursor={{ fill: '#1e293b' }}
+                                        />
+                                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                                            {
+                                                [
+                                                    { name: 'Critical', value: criticalCount, color: '#ef4444' },
+                                                    { name: 'High', value: complaints.filter(c => c.urgency === 'High').length, color: '#f97316' },
+                                                    { name: 'Medium', value: complaints.filter(c => c.urgency === 'Medium').length, color: '#eab308' },
+                                                    { name: 'Low', value: complaints.filter(c => c.urgency === 'Low').length, color: '#22c55e' },
+                                                ].map((entry, index) => (
+                                                    <Cell key={`cell-${index}`} fill={entry.color} />
+                                                ))
+                                            }
+                                        </Bar>
+                                    </BarChart>
+                                </ResponsiveContainer>
                             </div>
                         </CardContent>
                     </Card>
                 </div>
             </div>
-        </div>
+            <AdminChatbot complaints={complaints} />
+        </div >
     );
 }
 
@@ -174,15 +199,42 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
                         <span className="text-xs text-slate-500">{new Date(complaint.createdAt).toLocaleDateString()}</span>
                     </div>
                     <Badge className={`${complaint.urgency === 'Critical' ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' :
-                            complaint.urgency === 'High' ? 'bg-orange-500/20 text-orange-400 hover:bg-orange-500/30' :
-                                'bg-slate-800 text-slate-400'
+                        complaint.urgency === 'High' ? 'bg-orange-500/20 text-orange-400 hover:bg-orange-500/30' :
+                            'bg-slate-800 text-slate-400'
                         }`}>
                         {complaint.urgency}
                     </Badge>
                 </div>
 
                 <h4 className="font-medium text-slate-200 mb-2 truncate pr-4">{complaint.aiAnalysis?.summary || complaint.description.substring(0, 60)}</h4>
-                <p className="text-slate-400 text-sm line-clamp-2 mb-4">{complaint.description}</p>
+
+                {/* Visual Evidence Badge */}
+                {complaint.aiAnalysis?.image_verified !== undefined && (
+                    <div className="mb-2 flex gap-2">
+                        {complaint.aiAnalysis.image_verified ? (
+                            <Badge variant="outline" className="text-xs border-green-500/30 text-green-400 bg-green-950/20">
+                                <CheckCircle className="w-3 h-3 mr-1" /> Verified Image
+                            </Badge>
+                        ) : (
+                            <Badge variant="outline" className="text-xs border-amber-500/30 text-amber-400 bg-amber-950/20">
+                                <AlertTriangle className="w-3 h-3 mr-1" /> Unverified Image
+                            </Badge>
+                        )}
+                    </div>
+                )}
+
+                {/* Main Description (Translated if available) */}
+                <p className="text-slate-400 text-sm line-clamp-2 mb-2">
+                    {complaint.aiAnalysis?.translated_description || complaint.description}
+                </p>
+
+                {/* Translation Indicator */}
+                {complaint.aiAnalysis?.detected_language && complaint.aiAnalysis.detected_language !== 'English' && (
+                    <div className="flex items-center gap-1.5 text-xs text-blue-400 mb-4 bg-blue-950/20 p-1.5 rounded w-fit">
+                        <Globe className="w-3 h-3" />
+                        <span>Translated from {complaint.aiAnalysis.detected_language}</span>
+                    </div>
+                )}
 
                 <div className="flex justify-between items-center text-xs text-slate-500 border-t border-slate-800/50 pt-3 mt-auto">
                     <span>{complaint.location || "No Location"}</span>

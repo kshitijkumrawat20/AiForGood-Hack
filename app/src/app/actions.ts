@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
-export async function analyzeComplaintAction(description: string) {
+export async function analyzeComplaintAction(description: string, imageBase64?: string | null) {
     if (!process.env.GEMINI_API_KEY) {
         console.warn("GEMINI_API_KEY not found. Using mock response.");
         // Mock response for testing without key
@@ -20,22 +20,38 @@ export async function analyzeComplaintAction(description: string) {
     }
 
     try {
-        const model = genAI.getGenerativeModel({ model: "gemini-pro" });
+        // Using gemini-2.5-flash as verified from available models list
+        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
         const prompt = `
       Analyze the following citizen grievance complaint.
+      ${imageBase64 ? "An image has been provided as evidence. Verify if the image matches the description." : ""}
       Return a JSON object with these fields:
       - category: The classification of the issue (e.g., Sanitation, Infrastructure, Utilities, Public Safety, Health).
       - urgency: One of "Critical", "High", "Medium", "Low". based on safety risks or immediate impact.
-      - summary: A concise 1-sentence summary of the issue.
+      - summary: A concise 1-sentence summary of the issue. ${imageBase64 ? "Mention visual details from the image." : ""}
       - suggested_department: The government department likely responsible.
       - sentiment_score: A number between 0 (very negative) to 1 (positive/neutral).
+      - image_verified: boolean (true if image matches description, false otherwise). ${imageBase64 ? "" : "Return null if no image."}
+      - detected_language: String (e.g., "English", "Hindi", "Spanish").
+      - translated_description: String (The English translation of the complaint. If already in English, return the original).
 
       Complaint: "${description}"
       
       Output ONLY raw JSON.
     `;
 
-        const result = await model.generateContent(prompt);
+        let result;
+        if (imageBase64) {
+            const imagePart = {
+                inlineData: {
+                    data: imageBase64.split(',')[1],
+                    mimeType: "image/jpeg"
+                }
+            };
+            result = await model.generateContent([prompt, imagePart]);
+        } else {
+            result = await model.generateContent(prompt);
+        }
         const response = await result.response;
         const text = response.text();
 
@@ -43,12 +59,44 @@ export async function analyzeComplaintAction(description: string) {
         const cleanedText = text.replace(/```json/g, '').replace(/```/g, '').trim();
 
         return JSON.parse(cleanedText);
-    } catch (error) {
-        console.error("AI Analysis failed:", error);
+    } catch (error: any) {
+        console.error("AI Analysis failed. Detailed Error:", error);
+
+        // DEBUG: List available models to find the correct name
+        try {
+            console.log("Attempting to list available models...");
+            if (process.env.GEMINI_API_KEY) {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${process.env.GEMINI_API_KEY}`);
+                const models = await response.json();
+                if (models.models) {
+                    console.log("AVAILABLE MODELS:", models.models.map((m: any) => m.name));
+                } else {
+                    console.log("Could not list models. Response:", models);
+                }
+            } else {
+                console.log("GEMINI_API_KEY not set, cannot list models.");
+            }
+        } catch (listError) {
+            console.error("Failed to list models:", listError);
+        }
+
+        // Fallback to basic keyword analysis if AI fails
+        const lowerDesc = description.toLowerCase();
+        let category = "General";
+        let urgency = "Medium";
+
+        if (lowerDesc.includes("pothole") || lowerDesc.includes("road")) category = "Infrastructure";
+        if (lowerDesc.includes("garbage") || lowerDesc.includes("trash")) category = "Sanitation";
+        if (lowerDesc.includes("water") || lowerDesc.includes("leak")) category = "Utilities";
+        if (lowerDesc.includes("theft") || lowerDesc.includes("police")) category = "Public Safety";
+
+        if (lowerDesc.includes("danger") || lowerDesc.includes("accident") || lowerDesc.includes("immediate")) urgency = "Critical";
+        if (lowerDesc.includes("urgent") || lowerDesc.includes("important")) urgency = "High";
+
         return {
-            category: "Uncategorized",
-            urgency: "Medium",
-            summary: "Analysis failed",
+            category,
+            urgency,
+            summary: "AI unavailable: " + description.substring(0, 40) + "...",
             suggested_department: "Support"
         };
     }
@@ -101,7 +149,55 @@ export async function submitComplaintAction(prevState: any, formData: FormData) 
 
     return { message: "Complaint submitted successfully!", success: true };
 }
-
 export async function getComplaintsAction() {
     return getDbComplaints();
+}
+
+export async function chatWithAdminAI(query: string, contextComplaints: Complaint[]) {
+    if (!process.env.GEMINI_API_KEY) {
+        return "I am in mock mode. Please add an API key to chat with real data.";
+    }
+
+    try {
+        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+
+        // Prepare context (RAG-lite)
+        const total = contextComplaints.length;
+        const critical = contextComplaints.filter(c => c.urgency === 'Critical').length;
+        const pending = contextComplaints.filter(c => c.status === 'Pending').length;
+        const categories = [...new Set(contextComplaints.map(c => c.category))].join(', ');
+
+        // Summarize recent issues
+        const recentIssues = contextComplaints.slice(0, 5).map(c =>
+            `- [${c.urgency}] ${c.category}: ${c.description.substring(0, 50)}...`
+        ).join('\n');
+
+        const prompt = `
+            You are an intelligent AI Assistant for the "Grievance Redressal Command Center". 
+            Your users are Government Officials and Administrators who use this dashboard to monitor and resolve citizen complaints.
+            Your goal is to provide actionable insights, summary statistics, and answers based on the grievance data.
+
+            Current Dashboard Data:
+            - Total Complaints: ${total}
+            - Critical Issues: ${critical}
+            - Pending: ${pending}
+            - Categories Active: ${categories}
+            
+            Recent Complaints (Context):
+            ${recentIssues}
+
+            User Query: "${query}"
+
+            Answer the user's question based on this data. 
+            - If asked "who are you" or "who uses you", explain that you are an AI assistant designed for government officials to streamline grievance redressal.
+            - Be professional, concise, and helpful. 
+            - If the answer isn't in the data, say you don't have that exact info but can help with general dashboard queries.
+        `;
+
+        const result = await model.generateContent(prompt);
+        return result.response.text();
+    } catch (error) {
+        console.error("Chat error:", error);
+        return "Sorry, I encountered an error analyzing the data.";
+    }
 }
