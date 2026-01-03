@@ -1,0 +1,226 @@
+'use client';
+
+import { useState } from 'react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Search, Filter, AlertTriangle, CheckCircle, Clock } from "lucide-react";
+import { Complaint } from '@/lib/db';
+import { ScrollArea } from "@/components/ui/scroll-area";
+
+interface DashboardClientProps {
+    initialComplaints: Complaint[];
+}
+
+export default function DashboardClient({ initialComplaints }: DashboardClientProps) {
+    const [complaints, setComplaints] = useState(initialComplaints);
+    const [filter, setFilter] = useState('All');
+    const [search, setSearch] = useState('');
+
+    const filteredComplaints = complaints.filter(c => {
+        const matchesFilter = filter === 'All' || c.urgency === filter || c.status === filter;
+        const matchesSearch = c.description.toLowerCase().includes(search.toLowerCase()) ||
+            c.category.toLowerCase().includes(search.toLowerCase());
+        return matchesFilter && matchesSearch;
+    });
+
+    const criticalCount = complaints.filter(c => c.urgency === 'Critical').length;
+    const pendingCount = complaints.filter(c => c.status === 'Pending').length;
+    const resolvedCount = complaints.filter(c => c.status === 'Resolved').length;
+
+    return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-8">
+
+            {/* Header */}
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+                <div>
+                    <h1 className="text-3xl font-bold text-white">Command Center</h1>
+                    <p className="text-slate-400">Real-time grievance monitoring and resolution.</p>
+                </div>
+                <div className="flex gap-2">
+                    <Button variant="outline" className="border-slate-800 text-slate-300">Export Report</Button>
+                    <Button className="bg-cyan-600 hover:bg-cyan-500">Live Map View</Button>
+                </div>
+            </div>
+
+            {/* Stats Row */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+                <StatsCard
+                    title="Total Complaints"
+                    value={complaints.length}
+                    change="+12%"
+                    icon={<Clock className="text-blue-400" />}
+                />
+                <StatsCard
+                    title="Critical Issues"
+                    value={criticalCount}
+                    change="+5%"
+                    icon={<AlertTriangle className="text-red-500" />}
+                    alert={true}
+                />
+                <StatsCard
+                    title="Pending Actions"
+                    value={pendingCount}
+                    icon={<Clock className="text-yellow-400" />}
+                />
+                <StatsCard
+                    title="Resolved Today"
+                    value={resolvedCount}
+                    change="+8%"
+                    icon={<CheckCircle className="text-green-400" />}
+                />
+            </div>
+
+            {/* Main Content Area */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+
+                {/* Feed Column */}
+                <div className="lg:col-span-2 space-y-6">
+
+                    {/* Toolbar */}
+                    <div className="flex flex-col sm:flex-row gap-4 justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800 backdrop-blur-sm">
+                        <div className="relative w-full sm:w-72">
+                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                            <Input
+                                placeholder="Search grievances..."
+                                className="pl-9 bg-slate-950 border-slate-800 text-slate-200 focus:border-cyan-500"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                            />
+                        </div>
+                        <div className="flex gap-2 w-full sm:w-auto">
+                            <Select value={filter} onValueChange={setFilter}>
+                                <SelectTrigger className="w-[180px] bg-slate-950 border-slate-800 text-slate-200">
+                                    <Filter className="w-4 h-4 mr-2" /> <SelectValue placeholder="Filter By" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-slate-900 border-slate-800 text-slate-200">
+                                    <SelectItem value="All">All View</SelectItem>
+                                    <SelectItem value="Critical">Critical Only</SelectItem>
+                                    <SelectItem value="High">High Priority</SelectItem>
+                                    <SelectItem value="Pending">Pending Status</SelectItem>
+                                    <SelectItem value="Resolved">Resolved</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </div>
+
+                    {/* List */}
+                    <div className="grid gap-4">
+                        {filteredComplaints.length === 0 ? (
+                            <div className="p-12 text-center text-slate-500 bg-slate-900/30 rounded-xl border border-dashed border-slate-800">
+                                No grievances found matching your criteria.
+                            </div>
+                        ) : (
+                            filteredComplaints.map((complaint) => (
+                                <ComplaintCard key={complaint.id} complaint={complaint} />
+                            ))
+                        )}
+                    </div>
+
+                </div>
+
+                {/* Sidebar / AI Insights */}
+                <div className="space-y-6">
+                    <Card className="bg-slate-900/60 border-slate-800 backdrop-blur-md">
+                        <CardHeader>
+                            <CardTitle className="text-lg flex items-center gap-2">
+                                <span className="relative flex h-3 w-3">
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-3 w-3 bg-purple-500"></span>
+                                </span>
+                                AI Daily Insights
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-4">
+                            <div className="p-3 bg-slate-950/50 rounded-lg border-l-4 border-cyan-500">
+                                <p className="text-sm text-slate-300">High volume of <strong>Sanitation</strong> complaints reported in <strong>North District</strong> today.</p>
+                            </div>
+                            <div className="p-3 bg-slate-950/50 rounded-lg border-l-4 border-yellow-500">
+                                <p className="text-sm text-slate-300">Emerging trend: <strong>Water contamination</strong> reports up by 15%.</p>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card className="bg-slate-900/60 border-slate-800 backdrop-blur-md overflow-hidden">
+                        <CardHeader>
+                            <CardTitle className="text-lg">Priority Distribution</CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="space-y-4">
+                                <DistributionBar label="Critical" count={criticalCount} total={complaints.length} color="bg-red-500" />
+                                <DistributionBar label="High" count={complaints.filter(c => c.urgency === 'High').length} total={complaints.length} color="bg-orange-500" />
+                                <DistributionBar label="Medium" count={complaints.filter(c => c.urgency === 'Medium').length} total={complaints.length} color="bg-yellow-500" />
+                                <DistributionBar label="Low" count={complaints.filter(c => c.urgency === 'Low').length} total={complaints.length} color="bg-green-500" />
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ComplaintCard({ complaint }: { complaint: Complaint }) {
+    return (
+        <Card className="bg-slate-900/40 border-slate-800 hover:bg-slate-900/60 transition-colors group">
+            <CardContent className="p-5">
+                <div className="flex justify-between items-start mb-3">
+                    <div className="flex gap-2 items-center">
+                        <Badge variant="outline" className="border-slate-700 bg-slate-800 text-slate-300">
+                            {complaint.category}
+                        </Badge>
+                        <span className="text-xs text-slate-500">{new Date(complaint.createdAt).toLocaleDateString()}</span>
+                    </div>
+                    <Badge className={`${complaint.urgency === 'Critical' ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' :
+                            complaint.urgency === 'High' ? 'bg-orange-500/20 text-orange-400 hover:bg-orange-500/30' :
+                                'bg-slate-800 text-slate-400'
+                        }`}>
+                        {complaint.urgency}
+                    </Badge>
+                </div>
+
+                <h4 className="font-medium text-slate-200 mb-2 truncate pr-4">{complaint.aiAnalysis?.summary || complaint.description.substring(0, 60)}</h4>
+                <p className="text-slate-400 text-sm line-clamp-2 mb-4">{complaint.description}</p>
+
+                <div className="flex justify-between items-center text-xs text-slate-500 border-t border-slate-800/50 pt-3 mt-auto">
+                    <span>{complaint.location || "No Location"}</span>
+                    <span className="text-cyan-600 group-hover:text-cyan-400 transition-colors cursor-pointer">View Details &rarr;</span>
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
+
+function StatsCard({ title, value, change, icon, alert }: any) {
+    return (
+        <Card className={`bg-slate-900/50 border-slate-800 backdrop-blur-sm ${alert ? 'border-red-500/30 bg-red-950/10' : ''}`}>
+            <CardContent className="p-6">
+                <div className="flex justify-between items-start mb-4">
+                    <p className="text-sm font-medium text-slate-500 uppercase">{title}</p>
+                    {icon}
+                </div>
+                <div className="flex items-baseline gap-2">
+                    <h3 className="text-3xl font-bold text-white">{value}</h3>
+                    {change && <span className="text-xs font-semibold text-green-400">{change}</span>}
+                </div>
+            </CardContent>
+        </Card>
+    )
+}
+
+function DistributionBar({ label, count, total, color }: any) {
+    const percentage = total > 0 ? (count / total) * 100 : 0;
+    return (
+        <div className="space-y-1">
+            <div className="flex justify-between text-xs text-slate-400">
+                <span>{label}</span>
+                <span>{count}</span>
+            </div>
+            <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+                <div className={`h-full ${color}`} style={{ width: `${percentage}%` }} />
+            </div>
+        </div>
+    )
+}

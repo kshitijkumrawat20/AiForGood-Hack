@@ -1,0 +1,18 @@
+[
+  {
+    "id": "1767458273831",
+    "description": "gjhgjhgjhgjhgjh",
+    "location": "",
+    "category": "General",
+    "urgency": "Medium",
+    "status": "Pending",
+    "createdAt": "2026-01-03T16:37:53.831Z",
+    "aiAnalysis": {
+      "category": "General",
+      "urgency": "Medium",
+      "summary": "gjhgjhgjhgjhgjh...",
+      "sentiment_score": 0.5,
+      "suggested_department": "General Administration"
+    }
+  }
+]
