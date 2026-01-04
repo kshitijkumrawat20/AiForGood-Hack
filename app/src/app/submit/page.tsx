@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -46,7 +46,17 @@ export default function SubmitPage() {
         setImagePreview(null);
     };
 
-    const startListening = () => {
+    const recognitionRef = useRef<any>(null);
+
+    const toggleListening = () => {
+        if (isListening) {
+            if (recognitionRef.current) {
+                recognitionRef.current.stop();
+            }
+            setIsListening(false);
+            return;
+        }
+
         if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
             // @ts-ignore
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -55,7 +65,12 @@ export default function SubmitPage() {
             recognition.interimResults = false;
             recognition.maxAlternatives = 1;
 
+            recognitionRef.current = recognition;
             setIsListening(true);
+
+            recognition.onstart = () => {
+                setIsListening(true);
+            };
 
             recognition.onresult = (event: any) => {
                 const transcript = event.results[0][0].transcript;
@@ -65,18 +80,36 @@ export default function SubmitPage() {
             };
 
             recognition.onerror = (event: any) => {
+                // Ignore 'aborted' as it happens when we stop manually
+                if (event.error === 'aborted') {
+                    setIsListening(false);
+                    return;
+                }
+
                 console.error("Speech recognition error", event.error);
                 setIsListening(false);
-                toast.error("Voice input failed");
+
+                if (event.error === 'not-allowed') {
+                    toast.error("Microphone access denied. Please allow permissions.");
+                } else if (event.error === 'no-speech') {
+                    toast.error("No speech detected. Please try again.");
+                } else {
+                    toast.error("Voice input failed: " + event.error);
+                }
             };
 
             recognition.onend = () => {
                 setIsListening(false);
             };
 
-            recognition.start();
+            try {
+                recognition.start();
+            } catch (err) {
+                console.error("Recognition start error", err);
+                setIsListening(false);
+            }
         } else {
-            toast.error("Voice input not supported in this browser.");
+            toast.error("Voice input not supported in this browser. Try Chrome/Edge.");
         }
     };
 
@@ -160,15 +193,18 @@ export default function SubmitPage() {
                                         value={description}
                                         onChange={(e) => setDescription(e.target.value)}
                                     />
-                                    <Button
-                                        size="icon"
-                                        variant="ghost"
-                                        className={`absolute bottom-2 right-2 hover:bg-slate-800 ${isListening ? 'text-red-500 animate-pulse' : 'text-slate-400'}`}
-                                        title="Voice Input"
-                                        onClick={startListening}
+                                    <button
+                                        type="button"
+                                        className={`absolute bottom-2 right-2 flex items-center justify-center rounded-full h-9 w-9 shadow-sm z-10 transition-colors duration-200 ${isListening ? 'bg-red-500/10 text-red-500 hover:bg-red-500/20 ring-1 ring-red-500' : 'bg-transparent text-slate-400 hover:bg-slate-800 hover:text-slate-200'}`}
+                                        title={isListening ? "Listening..." : "Start Voice Input"}
+                                        onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            toggleListening();
+                                        }}
                                     >
-                                        <Mic className="w-5 h-5" />
-                                    </Button>
+                                        <Mic className={`w-5 h-5 ${isListening ? 'animate-pulse' : ''}`} />
+                                    </button>
                                 </div>
                             </div>
 
