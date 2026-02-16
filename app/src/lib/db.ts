@@ -1,11 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-
-const DB_PATH = path.join(process.cwd(), 'complaints.json');
-
-// In-memory cache for Vercel/Serverless environment where FS helps might be read-only
-let globalCache: Complaint[] = [];
-let isInitialized = false;
+import { supabaseAdmin } from './supabase';
 
 export interface Complaint {
   id: string;
@@ -15,39 +8,169 @@ export interface Complaint {
   location?: string;
   status: 'Pending' | 'In Progress' | 'Resolved';
   createdAt: string;
+  resolvedAt?: string;
   aiAnalysis?: any;
+  resolutionTimeMinutes?: number;
+  isDuplicate?: boolean;
+  duplicateOf?: string;
+  sentimentScore?: number;
 }
 
-function initDB() {
-  if (isInitialized) return;
+export interface ImpactMetrics {
+  totalComplaints: number;
+  resolvedCount: number;
+  pendingCount: number;
+  criticalCount: number;
+  duplicateCount: number;
+  avgResolutionTime: number;
+  avgSentimentScore: number;
+  complaintsLast24h: number;
+  resolvedLast24h: number;
+}
+
+export async function getComplaints(): Promise<Complaint[]> {
   try {
-    if (fs.existsSync(DB_PATH)) {
-      const data = fs.readFileSync(DB_PATH, 'utf-8');
-      globalCache = JSON.parse(data);
-    }
-  } catch (e) {
-    console.warn("Could not read from filesystem (expected in Vercel file system). Using in-memory DB.");
-    globalCache = [];
-  }
-  isInitialized = true;
-}
+    const { data, error } = await supabaseAdmin
+      .from('complaints')
+      .select('*')
+      .order('created_at', { ascending: false });
 
-export function getComplaints(): Complaint[] {
-  initDB();
-  return globalCache;
-}
+    if (error) throw error;
 
-export function saveComplaint(complaint: Complaint) {
-  initDB();
-  globalCache.push(complaint);
-
-  // Try to persist to disk (works locally, fails gracefully on Vercel)
-  try {
-    fs.writeFileSync(DB_PATH, JSON.stringify(globalCache, null, 2));
+    return (data || []).map(row => ({
+      id: row.id,
+      description: row.description,
+      category: row.category,
+      urgency: row.urgency,
+      location: row.location,
+      status: row.status,
+      createdAt: row.created_at,
+      resolvedAt: row.resolved_at,
+      aiAnalysis: row.ai_analysis,
+      resolutionTimeMinutes: row.resolution_time_minutes,
+      isDuplicate: row.is_duplicate,
+      duplicateOf: row.duplicate_of,
+      sentimentScore: row.sentiment_score
+    }));
   } catch (error) {
-    // Ignore write errors in production/serverless
-    console.warn("Failed to write to disk. This is normal in Vercel.");
+    console.error('Error fetching complaints:', error);
+    return [];
   }
+}
 
-  return complaint;
+export async function saveComplaint(complaint: Complaint): Promise<Complaint> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('complaints')
+      .insert({
+        id: complaint.id,
+        description: complaint.description,
+        category: complaint.category,
+        urgency: complaint.urgency,
+        location: complaint.location,
+        status: complaint.status,
+        created_at: complaint.createdAt,
+        ai_analysis: complaint.aiAnalysis,
+        sentiment_score: complaint.aiAnalysis?.sentiment_score
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    return complaint;
+  } catch (error) {
+    console.error('Error saving complaint:', error);
+    throw error;
+  }
+}
+
+export async function updateComplaintStatus(
+  id: string, 
+  status: 'Pending' | 'In Progress' | 'Resolved'
+): Promise<void> {
+  try {
+    const updates: any = { status };
+    
+    // If resolving, calculate resolution time
+    if (status === 'Resolved') {
+      const { data: complaint } = await supabaseAdmin
+        .from('complaints')
+        .select('created_at')
+        .eq('id', id)
+        .single();
+      
+      if (complaint) {
+        const createdAt = new Date(complaint.created_at);
+        const resolvedAt = new Date();
+        const resolutionTimeMinutes = Math.round((resolvedAt.getTime() - createdAt.getTime()) / 60000);
+        
+        updates.resolved_at = resolvedAt.toISOString();
+        updates.resolution_time_minutes = resolutionTimeMinutes;
+      }
+    }
+
+    const { error } = await supabaseAdmin
+      .from('complaints')
+      .update(updates)
+      .eq('id', id);
+
+    if (error) throw error;
+  } catch (error) {
+    console.error('Error updating complaint status:', error);
+    throw error;
+  }
+}
+
+export async function markAsDuplicate(complaintId: string, duplicateOfId: string): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin
+      .from('complaints')
+      .update({
+        is_duplicate: true,
+        duplicate_of: duplicateOfId
+      })
+      .eq('id', complaintId);
+
+    if (error) throw error;
+  } catch (error) {
+    console.error('Error marking as duplicate:', error);
+    throw error;
+  }
+}
+
+export async function getImpactMetrics(): Promise<ImpactMetrics> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('impact_metrics')
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    return {
+      totalComplaints: data.total_complaints || 0,
+      resolvedCount: data.resolved_count || 0,
+      pendingCount: data.pending_count || 0,
+      criticalCount: data.critical_count || 0,
+      duplicateCount: data.duplicate_count || 0,
+      avgResolutionTime: Math.round(data.avg_resolution_time || 0),
+      avgSentimentScore: parseFloat((data.avg_sentiment_score || 0).toFixed(2)),
+      complaintsLast24h: data.complaints_last_24h || 0,
+      resolvedLast24h: data.resolved_last_24h || 0
+    };
+  } catch (error) {
+    console.error('Error fetching impact metrics:', error);
+    return {
+      totalComplaints: 0,
+      resolvedCount: 0,
+      pendingCount: 0,
+      criticalCount: 0,
+      duplicateCount: 0,
+      avgResolutionTime: 0,
+      avgSentimentScore: 0,
+      complaintsLast24h: 0,
+      resolvedLast24h: 0
+    };
+  }
 }

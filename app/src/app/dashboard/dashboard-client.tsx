@@ -1,27 +1,46 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Filter, AlertTriangle, CheckCircle, Clock, Globe, Languages } from "lucide-react";
-import { Complaint } from '@/lib/db';
+import { Search, Filter, AlertTriangle, CheckCircle, Clock, Globe, Languages, MapPin, Download, FileText } from "lucide-react";
+import { Complaint, ImpactMetrics } from '@/lib/db';
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { ImpactMetrics as ImpactMetricsComponent } from '@/components/impact-metrics';
+import { TrendsChart } from '@/components/trends-chart';
+import { ComplaintsMap } from '@/components/complaints-map';
+import { updateComplaintStatusAction } from '../actions';
+import { toast } from 'sonner';
+import { exportToCSV, exportSummary } from '@/lib/export-utils';
+import { supabase } from '@/lib/supabase';
 
 import { AdminChatbot } from '@/components/admin-chatbot';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
-interface DashboardClientProps {
-    initialComplaints: Complaint[];
+// Utility function for consistent date formatting (avoids hydration mismatch)
+function formatDate(dateString: string): string {
+    const date = new Date(dateString);
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const year = date.getFullYear();
+    return `${month}/${day}/${year}`;
 }
 
-export default function DashboardClient({ initialComplaints }: DashboardClientProps) {
+interface DashboardClientProps {
+    initialComplaints: Complaint[];
+    impactMetrics: ImpactMetrics;
+}
+
+export default function DashboardClient({ initialComplaints, impactMetrics }: DashboardClientProps) {
     const [complaints, setComplaints] = useState(initialComplaints);
     const [filter, setFilter] = useState('All');
     const [search, setSearch] = useState('');
+    const [showMap, setShowMap] = useState(false);
+    const [activeTab, setActiveTab] = useState<'feed' | 'trends'>('feed');
 
     const filteredComplaints = complaints.filter(c => {
         const matchesFilter = filter === 'All' || c.urgency === filter || c.status === filter;
@@ -34,6 +53,75 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
     const pendingCount = complaints.filter(c => c.status === 'Pending').length;
     const resolvedCount = complaints.filter(c => c.status === 'Resolved').length;
 
+    // Real-time subscription
+    useEffect(() => {
+        const channel = supabase
+            .channel('complaints-changes')
+            .on(
+                'postgres_changes',
+                {
+                    event: 'INSERT',
+                    schema: 'public',
+                    table: 'complaints'
+                },
+                (payload) => {
+                    const newComplaint: Complaint = {
+                        id: payload.new.id,
+                        description: payload.new.description,
+                        category: payload.new.category,
+                        urgency: payload.new.urgency,
+                        location: payload.new.location,
+                        status: payload.new.status,
+                        createdAt: payload.new.created_at,
+                        resolvedAt: payload.new.resolved_at,
+                        aiAnalysis: payload.new.ai_analysis,
+                        resolutionTimeMinutes: payload.new.resolution_time_minutes,
+                        isDuplicate: payload.new.is_duplicate,
+                        duplicateOf: payload.new.duplicate_of,
+                        sentimentScore: payload.new.sentiment_score
+                    };
+                    
+                    setComplaints(prev => [newComplaint, ...prev]);
+                    
+                    // Show toast notification
+                    toast.info(
+                        `New ${newComplaint.urgency} complaint: ${newComplaint.category}`,
+                        {
+                            description: newComplaint.aiAnalysis?.summary || newComplaint.description.substring(0, 50) + '...',
+                            duration: 5000,
+                        }
+                    );
+                }
+            )
+            .on(
+                'postgres_changes',
+                {
+                    event: 'UPDATE',
+                    schema: 'public',
+                    table: 'complaints'
+                },
+                (payload) => {
+                    setComplaints(prev =>
+                        prev.map(c =>
+                            c.id === payload.new.id
+                                ? {
+                                    ...c,
+                                    status: payload.new.status,
+                                    resolvedAt: payload.new.resolved_at,
+                                    resolutionTimeMinutes: payload.new.resolution_time_minutes
+                                }
+                                : c
+                        )
+                    );
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, []);
+
     return (
         <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 overflow-x-hidden max-w-[100vw]">
 
@@ -43,9 +131,36 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
                     <h1 className="text-3xl font-bold text-white">Command Center</h1>
                     <p className="text-slate-400">Real-time grievance monitoring and resolution.</p>
                 </div>
-                <div className="flex gap-2">
-                    <Button variant="outline" className="border-slate-800 text-slate-300">Export Report</Button>
-                    <Button className="bg-cyan-600 hover:bg-cyan-500">Live Map View</Button>
+                <div className="flex gap-2 flex-wrap">
+                    <Button 
+                        variant="outline" 
+                        className="border-slate-800 text-slate-300"
+                        onClick={() => {
+                            exportToCSV(filteredComplaints);
+                            toast.success('CSV exported successfully!');
+                        }}
+                    >
+                        <Download className="w-4 h-4 mr-2" />
+                        Export CSV
+                    </Button>
+                    <Button 
+                        variant="outline" 
+                        className="border-slate-800 text-slate-300"
+                        onClick={() => {
+                            exportSummary(complaints, impactMetrics);
+                            toast.success('Summary report exported!');
+                        }}
+                    >
+                        <FileText className="w-4 h-4 mr-2" />
+                        Summary Report
+                    </Button>
+                    <Button 
+                        className="bg-cyan-600 hover:bg-cyan-500"
+                        onClick={() => setShowMap(true)}
+                    >
+                        <MapPin className="w-4 h-4 mr-2" />
+                        Live Map View
+                    </Button>
                 </div>
             </div>
 
@@ -83,50 +198,83 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
                 {/* Feed Column */}
                 <div className="lg:col-span-2 space-y-6 min-w-0">
 
-                    {/* Toolbar */}
-                    <div className="flex flex-col sm:flex-row gap-4 justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800 backdrop-blur-sm">
-                        <div className="relative w-full sm:w-72">
-                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                            <Input
-                                placeholder="Search grievances..."
-                                className="pl-9 bg-slate-950 border-slate-800 text-slate-200 focus:border-cyan-500"
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                            />
-                        </div>
-                        <div className="flex gap-2 w-full sm:w-auto">
-                            <Select value={filter} onValueChange={setFilter}>
-                                <SelectTrigger className="w-[180px] bg-slate-950 border-slate-800 text-slate-200">
-                                    <Filter className="w-4 h-4 mr-2" /> <SelectValue placeholder="Filter By" />
-                                </SelectTrigger>
-                                <SelectContent className="bg-slate-900 border-slate-800 text-slate-200">
-                                    <SelectItem value="All">All View</SelectItem>
-                                    <SelectItem value="Critical">Critical Only</SelectItem>
-                                    <SelectItem value="High">High Priority</SelectItem>
-                                    <SelectItem value="Pending">Pending Status</SelectItem>
-                                    <SelectItem value="Resolved">Resolved</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
+                    {/* Tab Switcher */}
+                    <div className="flex gap-2 bg-slate-900/50 p-1 rounded-xl border border-slate-800 w-fit">
+                        <button
+                            onClick={() => setActiveTab('feed')}
+                            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                activeTab === 'feed'
+                                    ? 'bg-cyan-600 text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                            Complaints Feed
+                        </button>
+                        <button
+                            onClick={() => setActiveTab('trends')}
+                            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                activeTab === 'trends'
+                                    ? 'bg-cyan-600 text-white'
+                                    : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                            📊 Trends & Analytics
+                        </button>
                     </div>
 
-                    {/* List */}
-                    <div className="grid gap-4">
-                        {filteredComplaints.length === 0 ? (
-                            <div className="p-12 text-center text-slate-500 bg-slate-900/30 rounded-xl border border-dashed border-slate-800">
-                                No grievances found matching your criteria.
+                    {/* Toolbar - Only show for feed */}
+                    {activeTab === 'feed' && (
+                        <div className="flex flex-col sm:flex-row gap-4 justify-between items-center bg-slate-900/50 p-4 rounded-xl border border-slate-800 backdrop-blur-sm">
+                            <div className="relative w-full sm:w-72">
+                                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                                <Input
+                                    placeholder="Search grievances..."
+                                    className="pl-9 bg-slate-950 border-slate-800 text-slate-200 focus:border-cyan-500"
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                />
                             </div>
-                        ) : (
-                            filteredComplaints.map((complaint) => (
-                                <ComplaintCard key={complaint.id} complaint={complaint} />
-                            ))
-                        )}
-                    </div>
+                            <div className="flex gap-2 w-full sm:w-auto">
+                                <Select value={filter} onValueChange={setFilter}>
+                                    <SelectTrigger className="w-[180px] bg-slate-950 border-slate-800 text-slate-200">
+                                        <Filter className="w-4 h-4 mr-2" /> <SelectValue placeholder="Filter By" />
+                                    </SelectTrigger>
+                                    <SelectContent className="bg-slate-900 border-slate-800 text-slate-200">
+                                        <SelectItem value="All">All View</SelectItem>
+                                        <SelectItem value="Critical">Critical Only</SelectItem>
+                                        <SelectItem value="High">High Priority</SelectItem>
+                                        <SelectItem value="Pending">Pending Status</SelectItem>
+                                        <SelectItem value="Resolved">Resolved</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Content - Feed or Trends */}
+                    {activeTab === 'feed' ? (
+                        <div className="grid gap-4">
+                            {filteredComplaints.length === 0 ? (
+                                <div className="p-12 text-center text-slate-500 bg-slate-900/30 rounded-xl border border-dashed border-slate-800">
+                                    No grievances found matching your criteria.
+                                </div>
+                            ) : (
+                                filteredComplaints.map((complaint) => (
+                                    <ComplaintCard key={complaint.id} complaint={complaint} />
+                                ))
+                            )}
+                        </div>
+                    ) : (
+                        <TrendsChart complaints={complaints} />
+                    )}
 
                 </div>
 
                 {/* Sidebar / AI Insights */}
                 <div className="space-y-6">
+                    {/* Impact Metrics Card */}
+                    <ImpactMetricsComponent metrics={impactMetrics} />
+
                     <Card className="bg-slate-900/60 border-slate-800 backdrop-blur-md">
                         <CardHeader>
                             <CardTitle className="text-lg flex items-center gap-2">
@@ -185,11 +333,41 @@ export default function DashboardClient({ initialComplaints }: DashboardClientPr
                 </div>
             </div>
             <AdminChatbot complaints={complaints} />
+            
+            {/* Map View Modal */}
+            {showMap && (
+                <ComplaintsMap 
+                    complaints={complaints} 
+                    onClose={() => setShowMap(false)} 
+                />
+            )}
         </div >
     );
 }
 
 function ComplaintCard({ complaint }: { complaint: Complaint }) {
+    const [isUpdating, setIsUpdating] = useState(false);
+    const [currentStatus, setCurrentStatus] = useState(complaint.status);
+
+    const handleStatusUpdate = async (newStatus: 'Pending' | 'In Progress' | 'Resolved') => {
+        setIsUpdating(true);
+        try {
+            const result = await updateComplaintStatusAction(complaint.id, newStatus);
+            if (result.success) {
+                setCurrentStatus(newStatus);
+                toast.success(result.message);
+                // Refresh page to update metrics
+                window.location.reload();
+            } else {
+                toast.error(result.message);
+            }
+        } catch (error) {
+            toast.error('Failed to update status');
+        } finally {
+            setIsUpdating(false);
+        }
+    };
+
     return (
         <Card className="bg-slate-900/40 border-slate-800 hover:bg-slate-900/60 transition-colors group">
             <CardContent className="p-5 min-w-0">
@@ -198,7 +376,7 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
                         <Badge variant="outline" className="border-slate-700 bg-slate-800 text-slate-300">
                             {complaint.category}
                         </Badge>
-                        <span className="text-xs text-slate-500">{new Date(complaint.createdAt).toLocaleDateString()}</span>
+                        <span className="text-xs text-slate-500">{formatDate(complaint.createdAt)}</span>
                     </div>
                     <Badge className={`${complaint.urgency === 'Critical' ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' :
                         complaint.urgency === 'High' ? 'bg-orange-500/20 text-orange-400 hover:bg-orange-500/30' :
@@ -209,6 +387,22 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
                 </div>
 
                 <h4 className="font-medium text-slate-200 mb-2 line-clamp-1 pr-4">{complaint.aiAnalysis?.summary || complaint.description.substring(0, 60)}</h4>
+
+                {/* Status Badge */}
+                <div className="mb-2">
+                    <Badge 
+                        variant="outline" 
+                        className={`text-xs ${
+                            currentStatus === 'Resolved' 
+                                ? 'border-green-500/30 text-green-400 bg-green-950/20' 
+                                : currentStatus === 'In Progress'
+                                ? 'border-blue-500/30 text-blue-400 bg-blue-950/20'
+                                : 'border-yellow-500/30 text-yellow-400 bg-yellow-950/20'
+                        }`}
+                    >
+                        {currentStatus}
+                    </Badge>
+                </div>
 
                 {/* Visual Evidence Badge */}
                 {complaint.aiAnalysis?.image_verified !== undefined && (
@@ -238,8 +432,36 @@ function ComplaintCard({ complaint }: { complaint: Complaint }) {
                     </div>
                 )}
 
+                {/* Admin Actions */}
+                {currentStatus !== 'Resolved' && (
+                    <div className="flex gap-2 mb-3">
+                        {currentStatus === 'Pending' && (
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs border-blue-500/30 text-blue-400 hover:bg-blue-950/20"
+                                onClick={() => handleStatusUpdate('In Progress')}
+                                disabled={isUpdating}
+                            >
+                                {isUpdating ? 'Updating...' : 'Start Progress'}
+                            </Button>
+                        )}
+                        <Button
+                            size="sm"
+                            className="text-xs bg-green-600 hover:bg-green-500"
+                            onClick={() => handleStatusUpdate('Resolved')}
+                            disabled={isUpdating}
+                        >
+                            {isUpdating ? 'Updating...' : 'Mark Resolved'}
+                        </Button>
+                    </div>
+                )}
+
                 <div className="flex justify-between items-center text-xs text-slate-500 border-t border-slate-800/50 pt-3 mt-auto">
-                    <span>{complaint.location || "No Location"}</span>
+                    <span className="flex items-center gap-1">
+                        <MapPin className="w-3 h-3" />
+                        {complaint.location || "No Location"}
+                    </span>
                     <ViewDetailsDialog complaint={complaint} />
                 </div>
             </CardContent>
@@ -311,7 +533,7 @@ function ViewDetailsDialog({ complaint }: { complaint: Complaint }) {
                     )}
 
                     <div className="flex justify-between text-xs text-slate-500 border-t border-slate-800 pt-2">
-                        <span>Submitted on {new Date(complaint.createdAt).toLocaleDateString()}</span>
+                        <span>Submitted on {formatDate(complaint.createdAt)}</span>
                         <span>{complaint.location || "No Location"}</span>
                     </div>
                 </div>

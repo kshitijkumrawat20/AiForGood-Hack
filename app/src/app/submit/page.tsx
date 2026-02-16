@@ -7,8 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { analyzeComplaintAction, submitComplaintAction } from "../actions";
-import { Loader2, Mic, Send, Sparkles, CheckCircle2 } from "lucide-react";
+import { analyzeComplaintAction, submitComplaintAction, detectDuplicateComplaints } from "../actions";
+import { Loader2, Mic, Send, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from 'next/navigation';
 import { useDropzone } from 'react-dropzone';
@@ -23,6 +23,7 @@ export default function SubmitPage() {
     const [isListening, setIsListening] = useState(false);
 
     const [analysis, setAnalysis] = useState<any>(null);
+    const [duplicateCheck, setDuplicateCheck] = useState<any>(null);
     const [image, setImage] = useState<File | null>(null);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
     const router = useRouter();
@@ -133,10 +134,19 @@ export default function SubmitPage() {
                 });
             }
 
-            // We need to update action to accept image
+            // AI Analysis
             const result = await analyzeComplaintAction(description, imageBase64);
             setAnalysis(result);
-            toast.success("AI Analysis Complete");
+
+            // Check for duplicates
+            const duplicates = await detectDuplicateComplaints(description, result.category);
+            setDuplicateCheck(duplicates);
+
+            if (duplicates.isDuplicate) {
+                toast.warning(`Found ${duplicates.similarComplaints.length} similar complaint(s)`);
+            } else {
+                toast.success("AI Analysis Complete - No duplicates found");
+            }
         } catch (error) {
             toast.error("Analysis failed. Please try again.");
         } finally {
@@ -288,6 +298,36 @@ export default function SubmitPage() {
                                     <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold mb-1">Suggested Department</p>
                                     <p className="text-slate-300 text-sm">{analysis.suggested_department}</p>
                                 </div>
+                            </CardContent>
+                        </Card>
+                    )}
+
+                    {/* Duplicate Warning Card */}
+                    {duplicateCheck?.isDuplicate && (
+                        <Card className="bg-amber-900/20 border-amber-500/30 shadow-[0_0_30px_rgba(251,191,36,0.1)] animate-in fade-in slide-in-from-bottom-4">
+                            <CardHeader className="pb-3 border-b border-amber-800/60">
+                                <CardTitle className="text-lg font-medium text-amber-400 flex items-center gap-2">
+                                    <AlertTriangle className="w-5 h-5" /> Similar Complaints Found
+                                </CardTitle>
+                                <CardDescription className="text-amber-200/70">
+                                    We found {duplicateCheck.similarComplaints.length} similar complaint(s). Consider checking if your issue is already reported.
+                                </CardDescription>
+                            </CardHeader>
+                            <CardContent className="pt-4 space-y-3">
+                                {duplicateCheck.similarComplaints.map((similar: any, idx: number) => (
+                                    <div key={idx} className="p-3 bg-slate-950/50 rounded-lg border border-amber-800/30">
+                                        <div className="flex justify-between items-start mb-2">
+                                            <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-300">
+                                                {Math.round(similar.similarity * 100)}% Match
+                                            </Badge>
+                                            <span className="text-xs text-slate-500">ID: {similar.id}</span>
+                                        </div>
+                                        <p className="text-sm text-slate-300 line-clamp-2">{similar.description || similar.reason}</p>
+                                    </div>
+                                ))}
+                                <p className="text-xs text-amber-200/60 italic">
+                                    💡 Submitting anyway? Your complaint will be marked as a potential duplicate for review.
+                                </p>
                             </CardContent>
                         </Card>
                     )}

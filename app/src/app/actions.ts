@@ -1,7 +1,7 @@
 'use server';
 
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { saveComplaint, getComplaints as getDbComplaints, Complaint } from '@/lib/db';
+import { saveComplaint, getComplaints, Complaint } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
@@ -144,13 +144,106 @@ export async function submitComplaintAction(prevState: any, formData: FormData) 
         aiAnalysis: analysis
     };
 
-    saveComplaint(newComplaint);
+    await saveComplaint(newComplaint);
     revalidatePath('/dashboard');
 
     return { message: "Complaint submitted successfully!", success: true };
 }
 export async function getComplaintsAction() {
-    return getDbComplaints();
+    return await getComplaints();
+}
+
+export async function updateComplaintStatusAction(
+    complaintId: string,
+    newStatus: 'Pending' | 'In Progress' | 'Resolved'
+) {
+    try {
+        const { updateComplaintStatus } = await import('@/lib/db');
+        await updateComplaintStatus(complaintId, newStatus);
+        revalidatePath('/dashboard');
+        return { success: true, message: `Complaint marked as ${newStatus}` };
+    } catch (error) {
+        console.error('Error updating complaint status:', error);
+        return { success: false, message: 'Failed to update complaint status' };
+    }
+}
+
+export async function detectDuplicateComplaints(description: string, category: string) {
+    try {
+        const existingComplaints = await getComplaints();
+        
+        // Filter by same category for efficiency
+        const sameCategoryComplaints = existingComplaints.filter(
+            c => c.category === category && c.status !== 'Resolved'
+        );
+
+        if (sameCategoryComplaints.length === 0) {
+            return { isDuplicate: false, similarComplaints: [] };
+        }
+
+        if (!process.env.GEMINI_API_KEY) {
+            // Fallback: Simple keyword matching
+            const keywords = description.toLowerCase().split(' ').filter(w => w.length > 3);
+            const similar = sameCategoryComplaints.filter(c => {
+                const cDesc = c.description.toLowerCase();
+                return keywords.some(kw => cDesc.includes(kw));
+            }).slice(0, 3);
+
+            return {
+                isDuplicate: similar.length > 0,
+                similarComplaints: similar.map(c => ({
+                    id: c.id,
+                    description: c.description,
+                    similarity: 0.7
+                }))
+            };
+        }
+
+        // AI-powered semantic similarity
+        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+        
+        const complaintsText = sameCategoryComplaints.map((c, idx) => 
+            `${idx + 1}. [ID: ${c.id}] ${c.description}`
+        ).join('\n');
+
+        const prompt = `
+You are analyzing citizen complaints for duplicates.
+
+New Complaint: "${description}"
+Category: ${category}
+
+Existing Complaints in same category:
+${complaintsText}
+
+Analyze if the new complaint is a duplicate or very similar to any existing complaints.
+Return a JSON array of similar complaints with their similarity scores (0-1, where 1 is identical).
+Only include complaints with similarity > 0.6.
+
+Format:
+[
+  {"id": "complaint_id", "similarity": 0.85, "reason": "Both report potholes on 5th Avenue"},
+  ...
+]
+
+If no similar complaints found, return empty array: []
+
+Output ONLY raw JSON array.
+        `;
+
+        const result = await model.generateContent(prompt);
+        const text = result.response.text();
+        const cleanedText = text.replace(/```json/g, '').replace(/```/g, '').trim();
+        
+        const similarComplaints = JSON.parse(cleanedText);
+        
+        return {
+            isDuplicate: similarComplaints.length > 0,
+            similarComplaints: similarComplaints.slice(0, 3) // Top 3 matches
+        };
+    } catch (error) {
+        console.error('Error detecting duplicates:', error);
+        return { isDuplicate: false, similarComplaints: [] };
+    }
 }
 
 export async function chatWithAdminAI(query: string, contextComplaints: Complaint[]) {
